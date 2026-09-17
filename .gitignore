@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+discord-bot/data/guild-settings.json
+discord-bot/data/*.tmp
+tts-server/voices/*
+!tts-server/voices/.gitkeep
+tts-server/tmp/*
+!tts-server/tmp/.gitkeep
+*.wav
+tts-server/vendor/thonburian-tts/.git/

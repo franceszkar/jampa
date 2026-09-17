@@ -1,0 +1,41 @@
+services:
+  tts-server:
+    build: ./tts-server
+    env_file: .env
+    environment:
+      VOICE_DIR: /app/voices
+      TEMP_DIR: /app/tmp
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./tts-server/voices:/app/voices
+      - huggingface-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 120
+      start_period: 30s
+    restart: unless-stopped
+
+  discord-bot:
+    build: ./discord-bot
+    env_file: .env
+    environment:
+      TTS_SERVER_URL: http://tts-server:8000
+    volumes:
+      - ./discord-bot/data:/app/data
+    depends_on:
+      tts-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  huggingface-cache:

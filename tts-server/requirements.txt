@@ -1,0 +1,20 @@
+# CUDA wheel ของ torch ติดตั้งแยกตาม README เพื่อให้ตรงกับ driver ของเครื่อง
+torch==2.8.0
+torchaudio==2.8.0
+torchvision==0.23.0
+f5-tts==1.1.22
+cached-path==1.8.0
+librosa==0.11.0
+transformers==4.56.1
+soundfile==0.13.1
+pydub==0.25.1
+vocos==0.1.0
+pythainlp==5.1.2
+numpy==2.2.6
+scipy==1.15.3
+huggingface-hub==0.34.4
+fastapi==0.116.1
+uvicorn[standard]==0.35.0
+python-multipart==0.0.20
+python-dotenv==1.1.1
+git+https://github.com/biodatlab/thonburian-tts.git@main
