@@ -1,0 +1,12 @@
+.git
+.env
+.kilo
+**/.venv
+**/node_modules
+output
+voices
+tts-server
+discord-bot
+services/tts-service/tmp
+services/tts-service/voices/*
+!services/tts-service/voices/.gitkeep

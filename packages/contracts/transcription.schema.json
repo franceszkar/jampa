@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jampa.local/contracts/transcription.schema.json",
+  "type": "object",
+  "required": ["text", "language"],
+  "properties": {
+    "text": { "type": "string" },
+    "language": { "type": "string" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JAMPA Control Panel</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <main>
+    <header><div><span class="eyebrow">LOCAL CONTROL PLANE</span><h1>JAMPA</h1></div><div id="clock">Connecting…</div></header>
+    <section class="toolbar"><h2>Runtime profile</h2><div id="profiles"></div></section>
+    <section><h2>Services</h2><div id="services" class="grid"></div></section>
+    <section><h2>System</h2><div id="system" class="system-card">Detecting hardware…</div></section>
+    <section class="studio-section">
+      <div class="section-heading"><div><span class="eyebrow">VOICE LAB</span><h2>TTS Studio</h2></div><span id="tts-ready" class="status">Checking TTS…</span></div>
+      <div class="studio">
+        <div class="script-panel">
+          <label for="speech-text">Enter your text</label>
+          <textarea id="speech-text" maxlength="300" placeholder="พิมพ์ข้อความที่ต้องการให้ JAMPA พูด…"></textarea>
+          <div class="text-meta"><span>สูงสุด 300 ตัวอักษรต่อครั้ง</span><span id="character-count">0 / 300</span></div>
+          <details class="generation-settings">
+            <summary>Generation Settings <small>ปรับก่อนสร้างเสียง</small></summary>
+            <div class="generation-grid">
+              <label>Speed <output id="generation-speed-value">0.95×</output><input id="generation-speed" type="range" min="75" max="125" value="95"></label>
+              <label>CFG strength <output id="generation-cfg-value">2.0</output><input id="generation-cfg" type="range" min="10" max="35" value="20"></label>
+              <label>NFE steps <output id="generation-nfe-value">32</output><input id="generation-nfe" type="range" min="16" max="64" step="8" value="32"></label>
+              <label>Cross-fade <output id="generation-crossfade-value">100 ms</output><input id="generation-crossfade" type="range" min="0" max="500" step="25" value="100"></label>
+            </div>
+            <p>แนะนำ: Speed 0.95, CFG 2.0, NFE 32, Cross-fade 100 ms</p>
+          </details>
+        </div>
+        <aside class="voice-panel">
+          <label for="voice-search">Select a voice</label>
+          <input id="voice-search" type="search" placeholder="Search voices" autocomplete="off">
+          <div id="voice-list" class="voice-list"><p class="muted">Loading voices…</p></div>
+          <button id="generate-speech" class="primary" disabled><span class="button-label">Generate Speech</span></button>
+          <p id="studio-error" class="studio-error" role="alert"></p>
+        </aside>
+      </div>
+      <div id="audio-editor" class="audio-editor" hidden>
+        <div class="editor-heading"><div><span class="eyebrow">EXPRESSION EDITOR</span><h3>Shape the generated voice</h3></div><span id="audio-duration">00:00</span></div>
+        <canvas id="waveform" height="180" aria-label="Generated speech waveform"></canvas>
+        <audio id="speech-player" controls></audio>
+        <div class="preset-row" role="group" aria-label="Emotion presets">
+          <button data-preset="neutral" class="active">Neutral</button>
+          <button data-preset="soft">Soft</button>
+          <button data-preset="energetic">Energetic</button>
+          <button data-preset="deep">Deep</button>
+        </div>
+        <div class="editor-controls">
+          <label>Wave intensity <output id="gain-value">100%</output><input id="gain-control" type="range" min="40" max="180" value="100"></label>
+          <label>Speed <output id="speed-value">1.00×</output><input id="speed-control" type="range" min="75" max="125" value="100"></label>
+          <label>Tone <output id="tone-value">0</output><input id="tone-control" type="range" min="-10" max="10" value="0"></label>
+        </div>
+        <div class="editor-actions">
+          <button id="apply-expression">Apply Changes</button>
+          <button id="reset-expression">Reset</button>
+          <a id="download-speech" class="download-button" download="jampa-speech.wav">Download WAV</a>
+        </div>
+        <p class="editor-note">Expression controls process a copy of the WAV in your browser; JAMPA's model and reference voice are unchanged.</p>
+      </div>
+      <div class="recursive-panel">
+        <div class="editor-heading"><div><span class="eyebrow">REFERENCE LOOP</span><h3>Enhance / Recursive Voice</h3></div><span id="recursive-stage">Source not selected</span></div>
+        <p class="recursive-intro">นำเสียงที่ Generate หรือไฟล์ที่ปรับแต่งจากโปรแกรมภายนอกกลับมาเป็น reference voice ใหม่ โดย transcript ต้องตรงกับเสียงทุกคำ</p>
+        <div class="recursive-grid">
+          <div class="source-picker">
+            <button id="use-generated-source" disabled>Use Current Generated WAV</button>
+            <span>หรือ</span>
+            <label class="file-button">Upload Processed Audio<input id="recursive-file" type="file" accept="audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac,audio/webm"></label>
+            <audio id="recursive-preview" controls hidden></audio>
+          </div>
+          <label>New voice name<input id="recursive-name" maxlength="48" placeholder="jampa-enhanced-r1"></label>
+          <label class="transcript-field">Exact transcript<textarea id="recursive-transcript" maxlength="2000" placeholder="ข้อความที่พูดอยู่ในไฟล์เสียง ต้องตรงทุกคำ"></textarea></label>
+        </div>
+        <div class="recursive-actions">
+          <button id="save-recursive-voice" class="primary" disabled>Save as New Voice</button>
+          <span id="recursive-result" role="status"></span>
+        </div>
+        <p class="recursive-warning">เก็บเสียงต้นฉบับไว้เสมอ: การ clone ซ้ำหลายรอบสามารถสะสม noise, metallic tone และทำให้เสียงเป็นหุ่นยนต์มากขึ้นได้</p>
+      </div>
+    </section>
+    <dialog id="logs"><button class="close" aria-label="Close">×</button><h2 id="log-title">Logs</h2><pre id="log-content"></pre></dialog>
+  </main>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>

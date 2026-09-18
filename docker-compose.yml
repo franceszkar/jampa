@@ -1,22 +1,38 @@
+name: jampa
 services:
-  tts-server:
-    build: ./tts-server
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/api/Dockerfile
+    environment:
+      CONTROL_MANAGER: observe
+      TTS_SERVICE_URL: http://tts-service:8000
+      DISCORD_GATEWAY_HEALTH_URL: http://discord-gateway:8010/health
+      TTS_HEALTH_URL: http://tts-service:8000/health
+      STT_HEALTH_URL: http://stt-service:8020/health
+      AGENT_HEALTH_URL: http://agent-service:8030/health
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [discord-gateway, tts-service, stt-service, agent-service]
+    restart: unless-stopped
+  discord-gateway:
+    build: ./services/discord-gateway
     env_file: .env
     environment:
-      VOICE_DIR: /app/voices
-      TEMP_DIR: /app/tmp
-    ports:
-      - "8000:8000"
+      TTS_SERVER_URL: http://tts-service:8000
+      DISCORD_HEALTH_HOST: 0.0.0.0
+    ports: ["127.0.0.1:8010:8010"]
+    volumes: ["./services/discord-gateway/data:/app/data"]
+    depends_on:
+      tts-service: { condition: service_healthy }
+    restart: unless-stopped
+  tts-service:
+    build: ./services/tts-service
+    env_file: .env
+    environment: { VOICE_DIR: /app/voices, TEMP_DIR: /app/tmp }
+    ports: ["127.0.0.1:8000:8000"]
     volumes:
-      - ./tts-server/voices:/app/voices
+      - ./services/tts-service/voices:/app/voices
       - huggingface-cache:/root/.cache/huggingface
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 15s
@@ -24,18 +40,24 @@ services:
       retries: 120
       start_period: 30s
     restart: unless-stopped
-
-  discord-bot:
-    build: ./discord-bot
-    env_file: .env
-    environment:
-      TTS_SERVER_URL: http://tts-server:8000
-    volumes:
-      - ./discord-bot/data:/app/data
-    depends_on:
-      tts-server:
-        condition: service_healthy
+  stt-service:
+    build: ./services/stt-service
+    ports: ["127.0.0.1:8020:8020"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8020/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
-
+  agent-service:
+    build: ./services/agent-service
+    environment: { AGENT_PROVIDER: echo }
+    ports: ["127.0.0.1:8030:8030"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8030/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 volumes:
   huggingface-cache:

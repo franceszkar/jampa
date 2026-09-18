@@ -10,5 +10,16 @@ tts-server/voices/*
 !tts-server/voices/.gitkeep
 tts-server/tmp/*
 !tts-server/tmp/.gitkeep
+services/discord-gateway/data/guild-settings.json
+services/discord-gateway/data/*.tmp
+services/tts-service/voices/*
+!services/tts-service/voices/.gitkeep
+services/tts-service/tmp/*
+!services/tts-service/tmp/.gitkeep
+services/*/.venv/
+services/*/.venv-*/
+control-plane/data/settings.json
+control-plane/data/*.tmp
+services/*/node_modules/
 *.wav
 tts-server/vendor/thonburian-tts/.git/

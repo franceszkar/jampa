@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jampa.local/contracts/health.schema.json",
+  "type": "object",
+  "required": ["service", "status", "version", "uptimeSeconds"],
+  "properties": {
+    "service": { "type": "string" },
+    "status": { "enum": ["starting", "healthy", "degraded", "unhealthy"] },
+    "version": { "type": "string" },
+    "uptimeSeconds": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": true
+}

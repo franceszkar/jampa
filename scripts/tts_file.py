@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-TTS_ROOT = PROJECT_ROOT / "tts-server"
+TTS_ROOT = PROJECT_ROOT / "services" / "tts-service"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 sys.path.insert(0, str(TTS_ROOT))
 

@@ -1,0 +1,5 @@
+services:
+  tts-service:
+    gpus: all
+
+# Future local STT/LLM providers can opt into the same setting without changing APIs.
