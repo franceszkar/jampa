@@ -14,11 +14,11 @@ export const commands = [
   new SlashCommandBuilder().setName('set').setDescription('ตั้งค่าบอทสำหรับเซิร์ฟเวอร์นี้')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand(subcommand => subcommand
-      .setName('message')
-      .setDescription('เลือกช่องข้อความที่บอทจะอ่านข้อความ')
+      .setName('speak-for-me')
+      .setDescription('เลือกห้องข้อความสำหรับฟีเจอร์ Speak For Me')
       .addChannelOption(option => option
         .setName('channel')
-        .setDescription('ช่องข้อความสำหรับ TTS')
-        .addChannelTypes(ChannelType.GuildText)
+        .setDescription('ห้องข้อความที่ต้องการ')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
         .setRequired(true))),
 ].map(command => command.toJSON());

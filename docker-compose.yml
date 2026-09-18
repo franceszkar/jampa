@@ -19,11 +19,15 @@ services:
     env_file: .env
     environment:
       TTS_SERVER_URL: http://tts-service:8000
+      STT_SERVER_URL: http://stt-service:8020
+      AGENT_SERVER_URL: http://agent-service:8030
       DISCORD_HEALTH_HOST: 0.0.0.0
     ports: ["127.0.0.1:8010:8010"]
     volumes: ["./services/discord-gateway/data:/app/data"]
     depends_on:
       tts-service: { condition: service_healthy }
+      stt-service: { condition: service_healthy }
+      agent-service: { condition: service_healthy }
     restart: unless-stopped
   tts-service:
     build: ./services/tts-service
@@ -42,6 +46,7 @@ services:
     restart: unless-stopped
   stt-service:
     build: ./services/stt-service
+    env_file: .env
     ports: ["127.0.0.1:8020:8020"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8020/health')"]
@@ -51,7 +56,7 @@ services:
     restart: unless-stopped
   agent-service:
     build: ./services/agent-service
-    environment: { AGENT_PROVIDER: echo }
+    env_file: .env
     ports: ["127.0.0.1:8030:8030"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8030/health')"]

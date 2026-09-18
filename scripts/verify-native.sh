@@ -27,5 +27,5 @@ print("TTS normalizer checks: OK")
 PY
 )
 
-npm run check --prefix "$project_root/services/discord-gateway"
+(cd "$project_root/services/discord-gateway" && npm run check)
 echo 'Native verification: OK'

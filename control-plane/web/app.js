@@ -46,7 +46,7 @@ let recursiveSourceUrl = null;
 let recursiveIteration = 1;
 let deletingVoice = '';
 
-const acronyms = { tts: 'TTS', stt: 'STT', api: 'API' };
+const acronyms = { tts: 'TTS', stt: 'STT', api: 'API', agent: 'LLM' };
 const label = name => name.split('-').map(part => acronyms[part] || part[0].toUpperCase() + part.slice(1)).join(' ');
 const duration = seconds => {
   const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
@@ -367,6 +367,7 @@ function renderService(service) {
   card.innerHTML = `<div class="row"><h3>${label(service.name)}</h3><span class="status ${visibleState}">${visibleState}</span></div>
     ${service.name === 'tts-service' ? '<div class="tts-model-slot"></div>' : ''}
     <div class="facts">Uptime: ${health.uptimeSeconds == null ? '—' : duration(health.uptimeSeconds)}<br>
+    ${health.model ? `Model: ${health.model}<br>` : ''}
     Device: ${health.device || health.provider || '—'}<br>Requests: ${health.requestCount ?? '—'}<br>
     CPU / memory: ${resources.cpuPercent == null ? (external ? 'Unavailable for external process' : '—') : resources.cpuPercent + '% / ' + Math.round(resources.memoryBytes / 1048576) + ' MB'}
     ${error ? `<span class="error-message">${error}</span>` : ''}</div><div class="actions"></div>

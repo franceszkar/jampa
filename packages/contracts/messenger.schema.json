@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jampa.local/contracts/messenger.schema.json",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": ["guildId", "channelId", "userId", "userName", "message"],
+      "properties": {
+        "guildId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "required": ["text"],
+      "properties": { "text": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    }
+  }
+}

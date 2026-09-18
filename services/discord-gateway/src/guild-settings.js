@@ -3,38 +3,82 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(moduleDir, '../data');
-const settingsFile = path.join(dataDir, 'guild-settings.json');
+const defaultFile = path.resolve(moduleDir, '../data/guild-settings.json');
 
-/** เก็บการตั้งค่าแยกแต่ละ guild และเขียนแบบ atomic เพื่อลดโอกาสไฟล์เสีย */
-export class GuildSettings {
-  constructor() {
-    fs.mkdirSync(dataDir, { recursive: true });
+export class GuildConfigStore {
+  constructor(file = defaultFile) {
+    this.file = file;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     this.data = this.load();
   }
 
   load() {
     try {
-      return JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      let migrated = false;
+      const data = Object.fromEntries(Object.entries(raw).map(([guildId, value]) => {
+        const now = new Date().toISOString();
+        if (value.messageChannelId && !value.speakForMeChannelId) migrated = true;
+        return [guildId, {
+          guildId,
+          speakForMeChannelId: value.speakForMeChannelId || value.messageChannelId || null,
+          speakForMeChannelName: value.speakForMeChannelName || null,
+          textChatChannelId: value.textChatChannelId || null,
+          createdAt: value.createdAt || now,
+          updatedAt: value.updatedAt || now,
+        }];
+      }));
+      if (migrated) this.save(data);
+      return data;
     } catch (error) {
-      if (error.code !== 'ENOENT') console.error('อ่าน guild settings ไม่สำเร็จ', error);
+      if (error.code !== 'ENOENT') console.error('อ่าน guild config ไม่สำเร็จ', error);
       return {};
     }
   }
 
-  save() {
-    const temporary = `${settingsFile}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(this.data, null, 2), 'utf8');
-    fs.renameSync(temporary, settingsFile);
+  save(data = this.data) {
+    const temporary = `${this.file}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(temporary, this.file);
   }
 
-  getMessageChannelId(guildId) {
-    return this.data[guildId]?.messageChannelId || '';
+  get(guildId) {
+    if (!this.data[guildId]) {
+      const now = new Date().toISOString();
+      this.data[guildId] = {
+        guildId, speakForMeChannelId: null, speakForMeChannelName: null,
+        textChatChannelId: null, createdAt: now, updatedAt: now,
+      };
+      this.save();
+    }
+    return { ...this.data[guildId] };
   }
 
-  setMessageChannel(guildId, channelId) {
-    this.data[guildId] = { ...this.data[guildId], messageChannelId: channelId };
+  setSpeakForMe(guildId, channel) {
+    const current = this.get(guildId);
+    this.data[guildId] = {
+      ...current, speakForMeChannelId: channel.id, speakForMeChannelName: channel.name,
+      updatedAt: new Date().toISOString(),
+    };
+    this.save();
+    return this.get(guildId);
+  }
+
+  updateChannelName(guildId, channel) {
+    const current = this.data[guildId];
+    if (!current || current.speakForMeChannelId !== channel.id || current.speakForMeChannelName === channel.name) return;
+    this.data[guildId] = { ...current, speakForMeChannelName: channel.name, updatedAt: new Date().toISOString() };
     this.save();
   }
-}
 
+  clearDeletedChannel(guildId, channelId) {
+    const current = this.data[guildId];
+    if (!current || current.speakForMeChannelId !== channelId) return false;
+    this.data[guildId] = {
+      ...current, speakForMeChannelId: null, speakForMeChannelName: null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.save();
+    return true;
+  }
+}

@@ -7,3 +7,4 @@ contracts only; services never import one another's implementation.
 - `speech.schema.json`: TTS request
 - `transcription.schema.json`: STT response
 - `chat.schema.json`: Agent request/response
+- `messenger.schema.json`: stateless Speak For Me request/response

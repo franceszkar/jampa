@@ -20,18 +20,31 @@ fi
 create_environment() {
   local directory="$1"
   local requirements="$2"
-  "${python_cmd[@]}" -m venv "$directory/.venv"
-  if [[ -x "$directory/.venv/bin/python" ]]; then
-    "$directory/.venv/bin/python" -m pip install --upgrade pip
-    "$directory/.venv/bin/python" -m pip install -r "$requirements"
+  local environment="$directory/.venv"
+  local python_exe=""
+
+  if [[ -f "$environment/bin/python" ]]; then
+    python_exe="$environment/bin/python"
+  elif [[ -f "$environment/Scripts/python.exe" ]]; then
+    python_exe="$environment/Scripts/python.exe"
   else
-    "$directory/.venv/Scripts/python.exe" -m pip install --upgrade pip
-    "$directory/.venv/Scripts/python.exe" -m pip install -r "$requirements"
+    echo "Creating virtual environment: $environment"
+    "${python_cmd[@]}" -m venv "$environment"
+    if [[ -f "$environment/bin/python" ]]; then
+      python_exe="$environment/bin/python"
+    else
+      python_exe="$environment/Scripts/python.exe"
+    fi
   fi
+
+  echo "Using existing environment: $environment"
+  "$python_exe" -m pip install --upgrade pip
+  "$python_exe" -m pip install -r "$requirements"
 }
 
 create_environment "$project_root/services/tts-service" "$project_root/services/tts-service/requirements.txt"
 create_environment "$project_root/control-plane/api" "$project_root/control-plane/api/requirements.txt"
-npm install --prefix "$project_root/services/discord-gateway"
+(cd "$project_root/services/discord-gateway" && npm install)
+(cd "$project_root/control-panel" && npm install)
 
-echo 'Native dependencies installed. Run: bash scripts/start-control.sh'
+echo 'Native dependencies installed. Run: bash scripts/start-all.sh'

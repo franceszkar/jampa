@@ -1,12 +1,78 @@
+import asyncio
 from typing import Protocol
 
 
 class AgentProvider(Protocol):
-    async def chat(self, *, guild_id: str, channel_id: str, user_id: str, message: str) -> str: ...
+    ready: bool
+    error: str | None
+    async def load(self) -> None: ...
+    async def chat(self, messages: list[dict[str, str]], temperature: float, max_tokens: int) -> tuple[str, dict]: ...
 
 
 class EchoProvider:
-    """Safe development provider; replace through the Agent boundary, not the gateway."""
+    ready = True
+    error = None
+    async def load(self) -> None: return None
+    async def chat(self, messages: list[dict[str, str]], temperature: float, max_tokens: int) -> tuple[str, dict]:
+        del temperature, max_tokens
+        content = messages[-1]["content"]
+        return content, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
-    async def chat(self, *, guild_id: str, channel_id: str, user_id: str, message: str) -> str:
-        return message
+
+class QwenProvider:
+    def __init__(self, model: str, max_new_tokens: int, temperature: float):
+        self.model_name, self.max_new_tokens, self.temperature = model, max_new_tokens, temperature
+        self.pipeline, self.ready, self.error = None, False, None
+        self.lock = asyncio.Lock()
+
+    async def load(self) -> None:
+        try:
+            from transformers import pipeline
+            self.pipeline = await asyncio.to_thread(
+                pipeline, "image-text-to-text", model=self.model_name, device_map="auto", dtype="auto"
+            )
+            self.ready = True
+        except Exception as exc:
+            self.error = str(exc)
+
+    async def chat(self, messages: list[dict[str, str]], temperature: float, max_tokens: int) -> tuple[str, dict]:
+        if not self.pipeline: raise RuntimeError(self.error or "Qwen is not ready")
+        formatted = [{"role": item["role"], "content": [{"type": "text", "text": item["content"]}]} for item in messages]
+        async with self.lock:
+            output = await asyncio.to_thread(
+                self.pipeline, text=formatted,
+                enable_thinking=False,
+                generate_kwargs={"max_new_tokens": max_tokens, "do_sample": True, "temperature": temperature},
+            )
+        generated = output[0]["generated_text"]
+        answer = generated[-1]["content"] if isinstance(generated, list) else generated
+        if isinstance(answer, list):
+            answer = "".join(part.get("text", "") for part in answer if part.get("type") == "text")
+        content = str(answer).strip()
+        # Thinking is disabled at the chat-template boundary. Keep a defensive
+        # boundary here so hidden reasoning can never be forwarded to Discord/TTS.
+        if "</think>" in content:
+            content = content.rsplit("</think>", 1)[-1].strip()
+        if content.lower().startswith("thinking process:"):
+            for marker in ("Final Answer:", "**Final Answer:**", "Response:"):
+                if marker in content:
+                    content = content.rsplit(marker, 1)[-1].strip()
+                    break
+            else:
+                raise RuntimeError("Qwen returned reasoning without a final answer")
+        if not content:
+            raise RuntimeError("Qwen returned an empty final answer")
+        try:
+            tokenizer = self.pipeline.processor.tokenizer
+            prompt_tokens = len(tokenizer.apply_chat_template(formatted, tokenize=True))
+            completion_tokens = len(tokenizer.encode(content, add_special_tokens=False))
+        except Exception:
+            prompt_tokens = completion_tokens = 0
+        return content, {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                         "total_tokens": prompt_tokens + completion_tokens}
+
+
+def create_provider(name: str, model: str, max_new_tokens: int, temperature: float) -> AgentProvider:
+    if name == "echo": return EchoProvider()
+    if name == "qwen": return QwenProvider(model, max_new_tokens, temperature)
+    raise ValueError(f"Unsupported AGENT_PROVIDER: {name}")

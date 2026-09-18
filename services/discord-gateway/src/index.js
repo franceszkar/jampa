@@ -2,11 +2,17 @@ import net from 'node:net';
 import http from 'node:http';
 import { Client, Events, GatewayIntentBits, PermissionFlagsBits, REST, Routes } from 'discord.js';
 import { commands } from './commands.js';
+import { AgentClient } from './agent-client.js';
+import { MessageRoute, routeMessage } from './channel-router.js';
 import { config } from './config.js';
+import { GuildConfigStore } from './guild-settings.js';
 import { GuildPlayer } from './guild-player.js';
-import { GuildSettings } from './guild-settings.js';
-import { readableMessage } from './text.js';
+import { InteractionService } from './interaction-service.js';
+import { MessengerService } from './messenger-service.js';
+import { STTClient } from './stt-client.js';
 import { TTSClient } from './tts-client.js';
+import { VoiceReceiver } from './voice-receiver.js';
+import { WakeWordDetector } from './wake-word.js';
 
 // จอง local port เพื่อรับประกันว่ามีบอทเพียง process เดียวต่อเครื่อง
 // วิธีนี้ไม่มี stale lock file: ระบบปฏิบัติการคืน port ให้อัตโนมัติเมื่อ process ตาย
@@ -55,8 +61,13 @@ const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
 });
 const tts = new TTSClient(config.serverUrl);
+const agent = new AgentClient(config.agentUrl);
+const interactions = new InteractionService(new WakeWordDetector(config.wakeWords), agent);
+const messenger = new MessengerService(agent);
+const stt = new STTClient(config.sttUrl);
 const players = new Map();
-const guildSettings = new GuildSettings();
+const voiceReceivers = new Map();
+const guildConfigs = new GuildConfigStore();
 const playerFor = guild => {
   if (!players.has(guild.id)) players.set(guild.id, new GuildPlayer(guild, tts));
   return players.get(guild.id);
@@ -69,6 +80,8 @@ function shutdown(signal) {
   console.log(`ได้รับ ${signal}: กำลังออกจากห้องเสียงและปิดบอท...`);
 
   // ต้อง destroy voice connection ก่อนปิด gateway ไม่เช่นนั้นสมาชิกบอทอาจค้างในห้อง
+  for (const receiver of voiceReceivers.values()) receiver.close();
+  voiceReceivers.clear();
   for (const player of players.values()) player.leave();
   players.clear();
   client.destroy();
@@ -85,34 +98,87 @@ for (const signal of ['SIGINT', 'SIGTERM', ...(process.platform === 'win32' ? ['
 
 async function registerCommands() {
   const rest = new REST({ version: '10' }).setToken(config.token);
-  const route = config.guildId
-    ? Routes.applicationGuildCommands(config.clientId, config.guildId)
-    : Routes.applicationCommands(config.clientId);
-  await rest.put(route, { body: commands });
-  console.log(`ลงทะเบียน ${commands.length} slash commands สำเร็จ`);
+  await rest.put(Routes.applicationCommands(config.clientId), { body: commands });
+  console.log(`ลงทะเบียน ${commands.length} global slash commands สำเร็จ`);
 }
 
-client.once(Events.ClientReady, ready => console.log(`พร้อมใช้งานในชื่อ ${ready.user.tag}`));
+async function clearLegacyGuildCommands(guilds) {
+  const rest = new REST({ version: '10' }).setToken(config.token);
+  await Promise.all([...guilds.keys()].map(guildId =>
+    rest.put(Routes.applicationGuildCommands(config.clientId, guildId), { body: [] })
+  ));
+}
+
+async function reconcileGuildChannels(guilds) {
+  await Promise.all([...guilds.values()].map(async guild => {
+    const guildConfig = guildConfigs.get(guild.id);
+    if (!guildConfig.speakForMeChannelId) return;
+    try {
+      const channel = await guild.channels.fetch(guildConfig.speakForMeChannelId);
+      if (channel) guildConfigs.updateChannelName(guild.id, channel);
+    } catch (error) {
+      if (error.code === 10003) guildConfigs.clearDeletedChannel(guild.id, guildConfig.speakForMeChannelId);
+      else console.warn(`[GUILD_CONFIG] ตรวจสอบ Speak For Me channel ไม่สำเร็จ guild=${guild.id}`, error.message);
+    }
+  }));
+}
+
+client.once(Events.ClientReady, async ready => {
+  console.log(`พร้อมใช้งานในชื่อ ${ready.user.tag} จำนวน ${ready.guilds.cache.size} guild`);
+  await clearLegacyGuildCommands(ready.guilds.cache).catch(error => console.error('ล้าง guild-scoped commands เดิมไม่สำเร็จ', error));
+  await reconcileGuildChannels(ready.guilds.cache);
+});
+
+client.on(Events.ChannelUpdate, (_oldChannel, channel) => {
+  if (channel.guildId) guildConfigs.updateChannelName(channel.guildId, channel);
+});
+
+client.on(Events.ChannelDelete, channel => {
+  if (channel.guildId && guildConfigs.clearDeletedChannel(channel.guildId, channel.id)) {
+    console.warn(`[GUILD_CONFIG] Speak For Me channel deleted guild=${channel.guildId}; configuration cleared`);
+  }
+});
 
 client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || message.system || message.content.startsWith('/')) return;
-  // ค่าจาก /set message มี priority เหนือ env และแยกอิสระต่อ guild
-  const savedChannelId = guildSettings.getMessageChannelId(message.guild.id);
-  const effectiveChannelId = savedChannelId || config.channelId;
-  const isTtsChannel = effectiveChannelId
-    ? message.channel.id === effectiveChannelId
-    : message.channel.name === config.channelName;
-  if (!isTtsChannel) return;
-  if (message.content.length > config.maxLength) {
-    await message.reply(`ข้อความยาวเกิน ${config.maxLength} ตัวอักษร`).catch(() => {});
-    return;
-  }
-  const player = playerFor(message.guild);
-  if (!player.connection) return;
-  const text = readableMessage(message);
-  if (text) {
-    requestCount += 1;
-    player.enqueue({ text, voice: player.selectedVoice, channel: message.channel });
+  if (!message.content.trim() || message.content.length > config.maxLength) return;
+  const guildConfig = guildConfigs.get(message.guildId);
+  const route = routeMessage(message.channel.id, guildConfig);
+  if (route === MessageRoute.IGNORE) return;
+  try {
+    if (route === MessageRoute.SPEAK_FOR_ME) {
+      const player = playerFor(message.guild);
+      const spoken = await messenger.relay({
+        source: 'speak_for_me', guildId: message.guild.id, channelId: message.channel.id,
+        userId: message.author.id, userName: message.member?.displayName || message.author.displayName,
+        content: message.content, timestamp: message.createdAt.toISOString(),
+      });
+      requestCount += 1;
+      player.enqueue({ text: spoken, voice: player.selectedVoice, channel: message.channel });
+      return;
+    }
+    const response = await interactions.handle({
+      source: 'text', guildId: message.guild.id, channelId: message.channel.id,
+      userId: message.author.id, userName: message.member?.displayName || message.author.displayName,
+      content: message.content, timestamp: message.createdAt.toISOString(),
+    });
+    if (response) {
+      requestCount += 1;
+      console.log(`[TEXT] JAMPA response: ${JSON.stringify(response)}`);
+      const player = playerFor(message.guild);
+      if (player.isConnected()) {
+        console.log('[TEXT] forwarding JAMPA response to TTS playback queue');
+        player.enqueue({ text: response, voice: player.selectedVoice, channel: message.channel });
+      } else {
+        await message.reply({
+          content: 'จำปาตอบได้แล้ว แต่ยังไม่ได้อยู่ในห้องเสียง ใช้ `/join` ในห้องเสียงก่อนนะ',
+          allowedMentions: { repliedUser: false },
+        });
+      }
+    }
+  } catch (error) {
+    console.error('[TEXT] interaction failed', error);
+    await message.reply('ตอนนี้จำปาคิดไม่ออก ลองเรียกใหม่อีกทีนะ').catch(() => {});
   }
 });
 
@@ -126,7 +192,11 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch { await interaction.respond([]).catch(() => {}); }
     return;
   }
-  if (!interaction.isChatInputCommand() || !interaction.guild) return;
+  if (!interaction.isChatInputCommand()) return;
+  if (!interaction.guild || !interaction.guildId) {
+    await interaction.reply({ content: 'คำสั่งนี้ใช้ได้ภายใน Discord server เท่านั้น', ephemeral: true }).catch(() => {});
+    return;
+  }
   const player = playerFor(interaction.guild);
   try {
     if (interaction.commandName === 'join') {
@@ -137,8 +207,15 @@ client.on(Events.InteractionCreate, async interaction => {
         return void await interaction.reply({ content: 'บอทไม่มีสิทธิ์ Connect/Speak ในห้องนี้', ephemeral: true });
       await interaction.deferReply({ ephemeral: true });
       await player.join(channel);
+      voiceReceivers.get(interaction.guild.id)?.close();
+      voiceReceivers.set(interaction.guild.id, new VoiceReceiver({
+        client, player, stt, interactions,
+        maxSeconds: config.voiceMaxSeconds, silenceMs: config.voiceSilenceMs,
+      }));
       await interaction.editReply(`เข้าห้อง ${channel.name} แล้ว`);
     } else if (interaction.commandName === 'leave') {
+      voiceReceivers.get(interaction.guild.id)?.close();
+      voiceReceivers.delete(interaction.guild.id);
       player.leave();
       await interaction.reply({ content: 'ออกจากห้องและล้างคิวแล้ว', ephemeral: true });
     } else if (interaction.commandName === 'voice') {
@@ -154,12 +231,9 @@ client.on(Events.InteractionCreate, async interaction => {
     } else if (interaction.commandName === 'tts-status') {
       const health = await tts.health();
       const status = player.status();
-      const savedChannelId = guildSettings.getMessageChannelId(interaction.guild.id);
-      const channelDescription = savedChannelId
-        ? `<#${savedChannelId}>`
-        : config.channelId ? `<#${config.channelId}>` : `#${config.channelName}`;
-      await interaction.reply({ content: `โมเดล: ${health.status} (${health.device})\nเสียง: ${status.voice}\nช่องรับข้อความ: ${channelDescription}\nรอคิว: ${status.queued}\nกำลังพูด: ${status.speaking || '-'}`, ephemeral: true });
+      await interaction.reply({ content: `โมเดล: ${health.status} (${health.device})\nเสียง: ${status.voice}\nรอคิว: ${status.queued}\nกำลังพูด: ${status.speaking || '-'}`, ephemeral: true });
     } else if (interaction.commandName === 'help') {
+      const guildConfig = guildConfigs.get(interaction.guildId);
       await interaction.reply({
         ephemeral: true,
         content: [
@@ -168,20 +242,28 @@ client.on(Events.InteractionCreate, async interaction => {
           '`/leave` — ออกจากห้องเสียงและล้างคิว',
           '`/voice name:<ชื่อ>` — เลือกเสียงสำหรับ server นี้',
           '`/addvoice name:<ชื่อ> file:<ไฟล์> transcript:<ข้อความ>` — เพิ่มเสียงต้นแบบ',
-          '`/tts-status` — ดูสถานะโมเดล คิว และช่องรับข้อความ',
-          '`/set message channel:<ช่อง>` — กำหนดช่องที่บอทจะอ่านข้อความ (Manage Server)',
+          '`/tts-status` — ดูสถานะโมเดลและคิวเสียง',
           '`/help` — แสดงรายการนี้',
           '',
-          'วิธีใช้: เข้า Voice Channel → `/join` → พิมพ์ข้อความในช่องที่ตั้งไว้',
+          'ข้อความ: เรียก “จำปา” หรือ “jampa” ในช่องที่บอทมองเห็น',
+          `พูดแทนคุณ: ${guildConfig.speakForMeChannelId ? `พิมพ์ใน <#${guildConfig.speakForMeChannelId}>` : 'ผู้ดูแลต้องตั้งค่าด้วย /set speak-for-me'}`,
+          'เสียง: เข้า Voice Channel → `/join` → เรียก “จำปา” ก่อนพูดคำถาม',
         ].join('\n'),
       });
-    } else if (interaction.commandName === 'set' && interaction.options.getSubcommand() === 'message') {
+    } else if (interaction.commandName === 'set' && interaction.options.getSubcommand() === 'speak-for-me') {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
         return void await interaction.reply({ content: 'ต้องมีสิทธิ์ Manage Server จึงจะตั้งค่าได้', ephemeral: true });
       }
       const channel = interaction.options.getChannel('channel', true);
-      guildSettings.setMessageChannel(interaction.guild.id, channel.id);
-      await interaction.reply({ content: `ตั้งช่องรับข้อความ TTS เป็น ${channel} แล้ว`, ephemeral: true });
+      if (!channel.isTextBased() || channel.isThread()) {
+        return void await interaction.reply({ content: 'กรุณาเลือกห้องข้อความของเซิร์ฟเวอร์', ephemeral: true });
+      }
+      const permissions = channel.permissionsFor(interaction.guild.members.me);
+      if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages])) {
+        return void await interaction.reply({ content: 'บอทต้องมีสิทธิ์ View Channel, Read Message History และ Send Messages ในห้องนี้', ephemeral: true });
+      }
+      guildConfigs.setSpeakForMe(interaction.guildId, channel);
+      await interaction.reply({ content: `ตั้งห้อง Speak For Me เป็น ${channel} แล้ว`, ephemeral: true });
     }
   } catch (error) {
     console.error(`คำสั่ง ${interaction.commandName} ล้มเหลว`, error);

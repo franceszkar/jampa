@@ -4,7 +4,6 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -36,7 +35,7 @@ class ServiceDefinition:
 def _python_for(service: str, environment: str = ".venv") -> str:
     windows = ROOT / "services" / service / environment / "Scripts" / "python.exe"
     unix = ROOT / "services" / service / environment / "bin" / "python"
-    return str(windows if windows.exists() else unix if unix.exists() else Path(sys.executable))
+    return str(windows if os.name == "nt" else unix)
 
 
 def _tts_python(environment: str) -> str:
@@ -191,6 +190,8 @@ class ProcessServiceManager:
             model = tts_model_store.get()
             script = "scripts/setup-omnivoice.sh" if model == "omnivoice" else "scripts/setup-native.sh"
             raise RuntimeError(f"Python environment for {model} is missing. Run: bash {script}")
+        if name in {"stt-service", "agent-service"} and not Path(definition.command[0]).is_file():
+            raise RuntimeError("AI service environment is missing. Run: bash scripts/setup-ai.sh")
         environment = os.environ.copy()
         if name == "tts-service":
             environment["TTS_MODEL"] = tts_model_store.get()
@@ -287,7 +288,8 @@ class ProcessServiceManager:
                 resources = {"cpuPercent": observed.cpu_percent(), "memoryBytes": observed.memory_info().rss}
             except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
                 pass
-        return {"name": name, "state": state, "processRunning": owned_running or health is not None,
+        return {"name": name, "state": state, "pid": observed_pid,
+                "processRunning": owned_running or health is not None,
                 "managedByThisInstance": owned_running, "canControlExternal": external is not None,
                 "health": health, "resources": resources,
                 **({"selectedModel": tts_model_store.get(), "activeModel": health.get("model") if health else None}

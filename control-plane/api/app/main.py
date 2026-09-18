@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .manager import (
@@ -24,7 +23,6 @@ manager_kind = os.getenv("CONTROL_MANAGER", "process")
 manager = (DockerComposeManager() if manager_kind == "docker" else
            ObserveOnlyManager() if manager_kind == "observe" else ProcessServiceManager())
 app = FastAPI(title="JAMPA Control Plane", version="0.1.0")
-web_root = Path(__file__).resolve().parents[2] / "web"
 
 PROFILES = {
     "full": {"discord-gateway", "tts-service", "stt-service", "agent-service"},
@@ -114,9 +112,28 @@ async def services():
             "system": system_metrics(), "uptimeSeconds": int(time.monotonic() - started_at)}
 
 
+@app.get("/api/system")
+async def system_status():
+    return {"system": await asyncio.to_thread(system_metrics),
+            "uptimeSeconds": int(time.monotonic() - started_at)}
+
+
+@app.get("/api/profiles")
+async def profiles():
+    return {"profiles": {name: sorted(enabled) for name, enabled in PROFILES.items()},
+            "lifecycleEnabled": manager_kind != "observe"}
+
+
+@app.get("/api/services/{name}/status")
+async def service_status(name: str):
+    if name not in SERVICES:
+        raise HTTPException(404, "Unknown service")
+    return await asyncio.to_thread(manager.status, name)
+
+
 @app.get("/api/services/tts/models")
 async def tts_models():
-    status = manager.status("tts-service")
+    status = await asyncio.to_thread(manager.status, "tts-service")
     return {"models": list(TTS_MODELS), "selectedModel": tts_model_store.get(),
             "activeModel": status.get("activeModel"),
             "editable": status["state"] == "stopped" and not status["processRunning"],
@@ -125,7 +142,7 @@ async def tts_models():
 
 @app.put("/api/services/tts/model")
 async def select_tts_model(payload: TtsModelSelection):
-    status = manager.status("tts-service")
+    status = await asyncio.to_thread(manager.status, "tts-service")
     if status["state"] != "stopped" or status["processRunning"]:
         raise HTTPException(409, "TTS must be fully stopped before changing models")
     try:
@@ -140,8 +157,8 @@ async def service_action(name: str, action: str):
     if name not in SERVICES or action not in {"start", "stop", "restart"}:
         raise HTTPException(404, "Unknown service or action")
     try:
-        getattr(manager, action)(name)
-        return manager.status(name)
+        await asyncio.to_thread(getattr(manager, action), name)
+        return await asyncio.to_thread(manager.status, name)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise HTTPException(500, str(exc)) from exc
 
@@ -150,22 +167,24 @@ async def service_action(name: str, action: str):
 async def service_logs(name: str):
     if name not in SERVICES:
         raise HTTPException(404, "Unknown service")
-    return {"service": name, "lines": manager.logs(name)}
+    return {"service": name, "lines": await asyncio.to_thread(manager.logs, name)}
 
 
 @app.post("/api/profiles/{profile}")
 async def apply_profile(profile: str):
     if profile not in PROFILES:
         raise HTTPException(404, "Unknown profile")
-    enabled = PROFILES[profile]
-    # Stop expensive services first, then start dependencies before the gateway.
-    for name in reversed(tuple(SERVICES)):
-        if name not in enabled:
-            manager.stop(name)
-    for name in ("tts-service", "stt-service", "agent-service", "discord-gateway"):
-        if name in enabled:
-            manager.start(name)
-    return {"profile": profile, "services": [manager.status(name) for name in SERVICES]}
+    def change_profile():
+        enabled = PROFILES[profile]
+        # Stop expensive services first, then start dependencies before the gateway.
+        for name in reversed(tuple(SERVICES)):
+            if name not in enabled:
+                manager.stop(name)
+        for name in ("tts-service", "stt-service", "agent-service", "discord-gateway"):
+            if name in enabled:
+                manager.start(name)
+        return {"profile": profile}
+    return await asyncio.to_thread(change_profile)
 
 
 @app.get("/api/tts/voices")
@@ -236,7 +255,4 @@ async def delete_tts_voice(name: str):
 
 @app.get("/", include_in_schema=False)
 async def dashboard():
-    return FileResponse(web_root / "index.html")
-
-
-app.mount("/assets", StaticFiles(directory=web_root), name="assets")
+    return {"service": "control-plane", "ui": "Next.js", "uiUrl": "http://127.0.0.1:3000"}

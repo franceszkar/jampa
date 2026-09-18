@@ -10,15 +10,17 @@ clear boundaries for future speech recognition and agent capabilities.
 Discord <-> services/discord-gateway -> POST /v1/speech -> services/tts-service
                                       -> future STT/Agent APIs
 
-Browser -> control-plane/api -> ServiceManager -> local processes or Docker Compose
-             |-> control-plane/web
+Browser -> control-panel (Next.js :3000) -> control-plane/api (:8080)
+                                          -> ServiceManager -> local processes
+                                          -> agent-service runtime API (:8030)
 
 packages/contracts contains versioned transport schemas only.
 ```
 
 | Service | Port | Current responsibility |
 |---|---:|---|
-| Control plane | 8080 | Local dashboard, lifecycle, profiles, metrics/log view |
+| Next.js panel | 3000 | Dashboard, TTS Studio, and LLM runtime monitor |
+| Control API | 8080 | Local lifecycle, configuration, status, and bounded logs |
 | Discord gateway | 8010 | Discord events, commands, voice playback, service calls |
 | TTS service | 8000 | Existing ThonburianTTS inference and voice storage |
 | STT service | 8020 | Provider-ready API boundary; no engine configured yet |
@@ -45,10 +47,14 @@ requirements as described by PyTorch for the installed driver.
 
 ```bash
 bash scripts/setup-native.sh
-bash scripts/start-control.sh
+bash scripts/start-all.sh
 ```
 
-Open <http://127.0.0.1:8080>. The process manager can start, stop, and restart the
+`start-all.sh` starts the Service Manager, applies the **Full** profile, and opens
+the Next.js server in one terminal. Use `start-control.sh` and `start-panel.sh`
+separately when you want to run only the two control processes.
+
+Open <http://127.0.0.1:3000>. The process manager can start, stop, and restart the
 four services it owns. A service already running outside the panel is detected by
 health checks but is not terminated by the panel, preventing accidental disruption.
 
@@ -103,11 +109,61 @@ The `start-dev.sh`, `start-tts.sh`, `start-bot.sh`, and standalone
   and `GET /metrics` remain available.
 - STT: `POST /v1/transcriptions` accepts multipart audio. It returns `501` until a
   provider is configured; health is therefore `degraded`, not falsely healthy.
-- Agent: `POST /v1/chat` accepts Discord identity/context fields. The current echo
-  provider is only a boundary test, not an AI implementation.
+- LLM: `POST /v1/chat` accepts structured chat messages plus safe metadata and routes
+  every consumer through one serialized Qwen queue. `GET /runtime` exposes bounded
+  operational history for the Next.js `/llm` monitor. The `echo` provider remains
+  available for lightweight wiring tests.
 - Every service exposes the shared health shape from `packages/contracts`.
 
 ## Runtime profiles
+
+### JAMPA conversations (V1)
+
+Discord text and voice share one interaction gate. Every turn must independently
+contain `จำปา` or `jampa`; ordinary text is discarded in the gateway before any AI
+service call. Text responses are posted as replies. Voice is decoded after `/join`,
+transcribed by faster-whisper, passed through the same gate and conversation service,
+then queued through the existing TTS player. There is no follow-up mode or barge-in.
+
+```bash
+bash scripts/setup-ai.sh
+bash scripts/start-stt.sh
+bash scripts/start-agent.sh
+```
+
+The default LLM is `Qwen/Qwen3.5-4B`; its weights and the faster-whisper `small`
+model download on first start. Set `AGENT_PROVIDER=echo` for a test without Qwen.
+The central service is intentionally stateless for conversation behavior; its bounded
+request history is observability data only. Consumer prompts live in the Discord gateway.
+
+Enable **Message Content Intent** in the Discord Developer Portal. The bot needs
+View Channel, Read Message History and Send Messages; voice additionally needs
+Connect and Speak.
+
+Text test: send `สวัสดี` (no response), then `จำปา สวัสดี` (text reply). Voice test:
+run `/join`, say `เกมนี้สนุกดี` (STT only), then `จำปา เกมนี้สนุกไหม` (STT → LLM →
+TTS playback). Voice identity comes from Discord; there is no acoustic recognition.
+Utterances are bounded by `VOICE_MAX_SECONDS`, end after `VOICE_SILENCE_MS`, and
+responses use the existing non-overlapping playback queue.
+
+### Speak For Me
+
+Each guild administrator configures its own channel with `/set speak-for-me channel:`.
+The channel ID and display name are persisted in
+`services/discord-gateway/data/guild-settings.json`; routing uses only the ID.
+Messages from human users in this channel bypass the wake-word gate, are rewritten
+with the dedicated `app/messenger.txt` prompt, and enter the same
+OmniVoice playback queue used by voice chat. If the LLM times out, fails, returns an
+empty response, or drops a protected time/number/negation, the gateway speaks a
+deterministic direct relay instead. Messenger calls are stateless and never enter
+normal JAMPA conversation history. New guilds remain unconfigured until an admin runs
+the command; no channel is guessed by name.
+
+Slash commands are registered globally, so `DISCORD_GUILD_ID` is no longer used.
+The gateway also removes legacy guild-scoped command copies after login to prevent
+duplicate commands. Global command updates can take longer to appear than development
+guild commands; restarting Discord or invoking the command once can trigger Discord's
+command read-repair behavior.
 
 The dashboard applies these simple desired-state sets:
 

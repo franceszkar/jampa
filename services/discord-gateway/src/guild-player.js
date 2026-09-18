@@ -27,7 +27,7 @@ export class GuildPlayer {
     if (old) old.destroy();
     const connection = joinVoiceChannel({
       channelId: channel.id, guildId: this.guild.id,
-      adapterCreator: this.guild.voiceAdapterCreator, selfDeaf: true,
+      adapterCreator: this.guild.voiceAdapterCreator, selfDeaf: false,
     });
     this.connection = connection;
     connection.subscribe(this.player);
@@ -44,11 +44,16 @@ export class GuildPlayer {
       }
     });
     await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
+    void this.process();
   }
 
   enqueue(item) {
     this.queue.push(item);
     void this.process();
+  }
+
+  isConnected() {
+    return this.connection?.state?.status === VoiceConnectionStatus.Ready;
   }
 
   async process() {
