@@ -46,6 +46,14 @@ class TtsModelSelection(BaseModel):
     model: str
 
 
+class VoiceSelection(BaseModel):
+    name: str = Field(min_length=1, max_length=48)
+
+
+class VoicePersona(BaseModel):
+    persona: str = Field(max_length=20_000)
+
+
 def tts_request(
     path: str, *, payload: bytes | None = None, content_type: str | None = None,
     method: str | None = None,
@@ -196,6 +204,43 @@ async def tts_voices():
         raise HTTPException(503, str(exc)) from exc
 
 
+@app.put("/api/tts/voices/selected")
+async def select_tts_voice(payload: VoiceSelection):
+    try:
+        request_body = json.dumps(payload.model_dump(), ensure_ascii=False).encode("utf-8")
+        body, media_type = await asyncio.to_thread(
+            tts_request, "/voices/selected", payload=request_body,
+            content_type="application/json", method="PUT",
+        )
+        return Response(body, media_type=media_type)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.put("/api/tts/voices/{name}/persona")
+async def update_tts_voice_persona(name: str, payload: VoicePersona):
+    try:
+        request_body = json.dumps(payload.model_dump(), ensure_ascii=False).encode("utf-8")
+        body, media_type = await asyncio.to_thread(
+            tts_request, f"/voices/{quote(name, safe='')}/persona", payload=request_body,
+            content_type="application/json", method="PUT",
+        )
+        return Response(body, media_type=media_type)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/api/tts/voices/{name}/persona")
+async def get_tts_voice_persona(name: str):
+    try:
+        body, media_type = await asyncio.to_thread(
+            tts_request, f"/voices/{quote(name, safe='')}/persona"
+        )
+        return Response(body, media_type=media_type)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @app.post("/api/tts/speech")
 async def tts_speech(payload: SpeechRequest):
     try:
@@ -242,8 +287,6 @@ async def add_tts_voice(
 
 @app.delete("/api/tts/voices/{name}")
 async def delete_tts_voice(name: str):
-    if name == "default":
-        raise HTTPException(422, "The default voice cannot be deleted")
     try:
         response, media_type = await asyncio.to_thread(
             tts_request, f"/voices/{quote(name, safe='')}", method="DELETE"

@@ -25,4 +25,5 @@ export const config = {
   instancePort: Number.parseInt(process.env.BOT_INSTANCE_PORT || '47831', 10),
   healthHost: process.env.DISCORD_HEALTH_HOST || '127.0.0.1',
   healthPort: Number.parseInt(process.env.DISCORD_HEALTH_PORT || '8010', 10),
+  availabilityPollMs: Number.parseInt(process.env.SERVICE_AVAILABILITY_POLL_MS || '3000', 10),
 };

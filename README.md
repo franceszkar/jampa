@@ -50,9 +50,10 @@ bash scripts/setup-native.sh
 bash scripts/start-all.sh
 ```
 
-`start-all.sh` starts the Service Manager, applies the **Full** profile, and opens
-the Next.js server in one terminal. Use `start-control.sh` and `start-panel.sh`
-separately when you want to run only the two control processes.
+`start-all.sh` starts the Service Manager, applies the **Full** profile, opens the
+Next.js server, and keeps the terminal attached as a health monitor. Next.js logs
+remain visible when the script owns that process. Press Ctrl+C to stop only the
+manager and panel processes started by that invocation.
 
 Open <http://127.0.0.1:3000>. The process manager can start, stop, and restart the
 four services it owns. A service already running outside the panel is detected by
@@ -68,6 +69,20 @@ audio file processed in another application—as a new reference voice. Supply t
 exact spoken transcript, save under a new name, and the Studio automatically selects
 it for the next generation. Keep the original reference: repeated voice cloning can
 accumulate noise and metallic artifacts instead of continually improving quality.
+
+Each voice is stored as one self-contained profile under
+`services/tts-service/voices/<voice-name>/`:
+
+```text
+profile.json
+reference.wav
+persona.txt
+```
+
+`preload.persona.txt` contains global spoken-output rules and is prepended by the
+Discord gateway. `persona.txt` contains only the identity and style for that voice.
+The first startup after upgrading copies legacy flat voice files into this layout;
+the old files are moved to `.legacy-flat-backup/` for rollback and are no longer read.
 
 ### Selecting the TTS model
 
@@ -88,25 +103,14 @@ OmniVoice startup downloads `k2-fsa/OmniVoice` unless `OMNIVOICE_CHECKPOINT` poi
 a local model. Thonburian continues using `.venv`; OmniVoice uses `.venv-omnivoice`,
 so only the selected provider and its model are loaded into the TTS process.
 
-Individual service commands:
-
-```bash
-bash scripts/start-tts.sh
-bash scripts/start-tts.sh omnivoice  # direct/manual OmniVoice start
-bash scripts/start-bot.sh
-
-# Or start Discord and TTS together:
-bash scripts/start-dev.sh
-```
-
-The `start-dev.sh`, `start-tts.sh`, `start-bot.sh`, and standalone
-`tts-file.sh` workflows point at the new service paths.
+Use the control panel for individual service lifecycle actions. Separate start
+scripts are intentionally omitted so there is only one supported startup path.
 
 ## APIs
 
 - TTS: `POST /v1/speech` with `{"text":"...","voice":"default"}` returns `audio/wav`.
-  Legacy `POST /tts` remains available. `GET /voices`, `POST /voices`, `GET /health`,
-  and `GET /metrics` remain available.
+  Legacy `POST /tts` remains available. `GET /voices`, `POST /voices`,
+  `GET|PUT /voices/{name}/persona`, `GET /health`, and `GET /metrics` remain available.
 - STT: `POST /v1/transcriptions` accepts multipart audio. It returns `501` until a
   provider is configured; health is therefore `degraded`, not falsely healthy.
 - LLM: `POST /v1/chat` accepts structured chat messages plus safe metadata and routes
@@ -127,8 +131,7 @@ then queued through the existing TTS player. There is no follow-up mode or barge
 
 ```bash
 bash scripts/setup-ai.sh
-bash scripts/start-stt.sh
-bash scripts/start-agent.sh
+bash scripts/start-all.sh
 ```
 
 The default LLM is `Qwen/Qwen3.5-4B`; its weights and the faster-whisper `small`
@@ -204,12 +207,6 @@ the TTS engine waits for its inference lock, drops the model reference, and clea
 the CUDA cache. The native control plane captures the last 200 log lines per child.
 Force-kill is used only after a 15-second graceful timeout.
 
-## Verification
-
-```bash
-bash scripts/verify-native.sh
-```
-
-Full voice verification requires the configured reference audio/model and may
-download several gigabytes on first use. The ThonburianTTS upstream license includes
+Full voice operation requires the configured reference audio/model and may download
+several gigabytes on first use. The ThonburianTTS upstream license includes
 CC BY-NC-SA terms; review it before commercial distribution.

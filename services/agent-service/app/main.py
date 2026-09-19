@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import time
 from contextlib import asynccontextmanager
@@ -7,7 +8,7 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .provider import create_provider
@@ -92,3 +93,18 @@ async def chat(payload: ChatRequest):
                                     metadata=safe_metadata)
     except Exception as exc:
         raise HTTPException(500, f"LLM generation failed: {str(exc)[:1000]}") from exc
+
+
+@app.post("/v1/chat/stream")
+async def chat_stream(payload: ChatRequest):
+    if not provider.ready: raise HTTPException(503, provider.error or "LLM is still loading")
+    async def events():
+        async for event in runtime.stream(
+            messages=[item.model_dump() for item in payload.messages],
+            temperature=payload.temperature, max_tokens=payload.max_tokens,
+            metadata=payload.metadata.model_dump(),
+        ):
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+    })

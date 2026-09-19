@@ -44,6 +44,18 @@ def _tts_python(environment: str) -> str:
     return str(candidate)
 
 
+def _cuda_runtime_directory() -> Path | None:
+    """Return a bundled CUDA DLL directory usable by CTranslate2 on Windows."""
+    if os.name != "nt":
+        return None
+    candidates = (
+        ROOT / "services" / "agent-service" / ".venv" / "Lib" / "site-packages" / "torch" / "lib",
+        ROOT / "services" / "tts-service" / ".venv" / "Lib" / "site-packages" / "torch" / "lib",
+        ROOT / "services" / "tts-service" / ".venv-omnivoice" / "Lib" / "site-packages" / "torch" / "lib",
+    )
+    return next((path for path in candidates if (path / "cublas64_12.dll").is_file()), None)
+
+
 class TtsModelStore:
     def __init__(self):
         self.path = CONTROL_DATA / "settings.json"
@@ -195,6 +207,10 @@ class ProcessServiceManager:
         environment = os.environ.copy()
         if name == "tts-service":
             environment["TTS_MODEL"] = tts_model_store.get()
+        if name == "stt-service":
+            cuda_runtime = _cuda_runtime_directory()
+            if cuda_runtime:
+                environment["PATH"] = f"{cuda_runtime}{os.pathsep}{environment.get('PATH', '')}"
         process = subprocess.Popen(
             definition.command, cwd=definition.cwd, env=environment,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

@@ -22,10 +22,12 @@ class OpusDecodeStream extends Transform {
 }
 
 export class VoiceReceiver {
-  constructor({ client, player, stt, interactions, maxSeconds, silenceMs }) {
-    Object.assign(this, { client, player, stt, interactions, maxSeconds, silenceMs });
+  constructor({ client, player, stt, interactions, availability, maxSeconds, silenceMs }) {
+    Object.assign(this, { client, player, stt, interactions, availability, maxSeconds, silenceMs });
     this.active = new Set();
-    this.onStart = userId => void this.capture(userId);
+    this.onStart = userId => {
+      if (this.availability.isAvailable('stt')) void this.capture(userId);
+    };
     player.connection.receiver.speaking.on('start', this.onStart);
   }
 
@@ -52,6 +54,7 @@ export class VoiceReceiver {
         decoder.once('end', resolve); decoder.once('error', reject); opus.once('error', reject); opus.pipe(decoder);
       });
       if (!chunks.length) return;
+      if (!this.availability.isAvailable('stt')) return;
       const transcript = await this.stt.transcribe(wavFromPcm(Buffer.concat(chunks)));
       console.log(`[STT] ${JSON.stringify(transcript)}`);
       if (!transcript) return;
@@ -61,7 +64,7 @@ export class VoiceReceiver {
       });
       if (response) {
         console.log('[TTS] generating');
-        this.player.enqueue({ text: response, voice: this.player.selectedVoice });
+        this.player.enqueue({ text: response });
       }
     } catch (error) {
       console.error(`[VOICE] processing failed user=${member.displayName}`, error);

@@ -24,11 +24,43 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+service_state=""
+panel_state=""
+
+monitor() {
+  echo 'Monitoring JAMPA. Press Ctrl+C to stop processes started by this script.'
+  while true; do
+    local next_service_state="offline"
+    local next_panel_state="offline"
+    curl --silent --fail --max-time 2 "$manager_url/health" >/dev/null 2>&1 && next_service_state="online"
+    curl --silent --fail --max-time 2 "$panel_url" >/dev/null 2>&1 && next_panel_state="online"
+
+    if [[ "$next_service_state" != "$service_state" || "$next_panel_state" != "$panel_state" ]]; then
+      printf '[monitor] Service Manager: %s | Next.js: %s\n' "$next_service_state" "$next_panel_state"
+      service_state="$next_service_state"
+      panel_state="$next_panel_state"
+    fi
+
+    if [[ -n "$manager_pid" ]] && ! kill -0 "$manager_pid" 2>/dev/null; then
+      echo '[monitor] Service Manager process exited.' >&2
+      return 1
+    fi
+    if [[ -n "$panel_pid" ]] && ! kill -0 "$panel_pid" 2>/dev/null; then
+      echo '[monitor] Next.js process exited.' >&2
+      return 1
+    fi
+    sleep 3
+  done
+}
+
 if curl --silent --fail --max-time 2 "$manager_url/health" >/dev/null 2>&1; then
   echo "Service Manager is already running at $manager_url"
 else
   echo 'Starting Python Service Manager...'
-  bash "$project_root/scripts/start-control.sh" &
+  python_exe="$project_root/control-plane/api/.venv/Scripts/python.exe"
+  [[ -f "$python_exe" ]] || python_exe="$project_root/control-plane/api/.venv/bin/python"
+  [[ -f "$python_exe" ]] || { echo 'Service Manager environment is missing. Run: bash scripts/setup-native.sh' >&2; exit 1; }
+  (cd "$project_root/control-plane/api" && exec "$python_exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8080) &
   manager_pid=$!
   for _ in {1..20}; do
     curl --silent --fail --max-time 2 "$manager_url/health" >/dev/null 2>&1 && break
@@ -74,10 +106,4 @@ if [[ "$open_browser" == true ]]; then
   fi
 fi
 
-if [[ -n "$panel_pid" || -n "$manager_pid" ]]; then
-  echo 'Press Ctrl+C to close only the panel shell and manager started by this script.'
-  wait
-else
-  trap - EXIT INT TERM
-  echo 'Everything was already running; the dashboard was opened in your browser.'
-fi
+monitor

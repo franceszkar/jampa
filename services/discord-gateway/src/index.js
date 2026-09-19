@@ -2,16 +2,18 @@ import net from 'node:net';
 import http from 'node:http';
 import { Client, Events, GatewayIntentBits, PermissionFlagsBits, REST, Routes } from 'discord.js';
 import { commands } from './commands.js';
-import { AgentClient } from './agent-client.js';
+import { AgentClient, defaultPersonality } from './agent-client.js';
 import { MessageRoute, routeMessage } from './channel-router.js';
 import { config } from './config.js';
 import { GuildConfigStore } from './guild-settings.js';
 import { GuildPlayer } from './guild-player.js';
 import { InteractionService } from './interaction-service.js';
 import { MessengerService } from './messenger-service.js';
+import { AvailabilityMonitor, ServiceAvailability } from './service-availability.js';
 import { STTClient } from './stt-client.js';
 import { TTSClient } from './tts-client.js';
 import { VoiceReceiver } from './voice-receiver.js';
+import { VoicePersonaCache } from './voice-persona-cache.js';
 import { WakeWordDetector } from './wake-word.js';
 
 // จอง local port เพื่อรับประกันว่ามีบอทเพียง process เดียวต่อเครื่อง
@@ -42,6 +44,11 @@ try {
 
 const startedAt = Date.now();
 let requestCount = 0;
+const availability = new ServiceAvailability();
+const availabilityMonitor = new AvailabilityMonitor(availability, {
+  stt: config.sttUrl,
+  tts: config.serverUrl,
+}, config.availabilityPollMs);
 const healthServer = http.createServer((request, response) => {
   if (request.method !== 'GET' || !['/health', '/metrics'].includes(request.url)) {
     response.writeHead(404).end();
@@ -54,30 +61,42 @@ const healthServer = http.createServer((request, response) => {
   } : {
     service: 'discord-gateway', status: client?.isReady() ? 'healthy' : 'starting',
     version: '0.1.0', uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), requestCount,
+    availability: availability.snapshot(),
   }));
 });
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
 });
-const tts = new TTSClient(config.serverUrl);
-const agent = new AgentClient(config.agentUrl);
+const tts = new TTSClient(config.serverUrl, availability);
+const voicePersonas = new VoicePersonaCache(tts, defaultPersonality, config.availabilityPollMs);
+const agent = new AgentClient(config.agentUrl, () => voicePersonas.persona());
 const interactions = new InteractionService(new WakeWordDetector(config.wakeWords), agent);
 const messenger = new MessengerService(agent);
-const stt = new STTClient(config.sttUrl);
+const stt = new STTClient(config.sttUrl, availability);
 const players = new Map();
 const voiceReceivers = new Map();
 const guildConfigs = new GuildConfigStore();
 const playerFor = guild => {
-  if (!players.has(guild.id)) players.set(guild.id, new GuildPlayer(guild, tts));
+  if (!players.has(guild.id)) players.set(guild.id, new GuildPlayer(guild, tts, availability));
   return players.get(guild.id);
 };
+
+availability.on('stt', available => {
+  console.log(`[VOICE] STT listener ${available ? 'enabled' : 'disabled'}`);
+});
+availability.on('tts', available => {
+  if (!available) for (const player of players.values()) player.cancelPending();
+  console.log(`[TTS] queue ${available ? 'enabled' : 'disabled'}`);
+});
 
 let shuttingDown = false;
 function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`ได้รับ ${signal}: กำลังออกจากห้องเสียงและปิดบอท...`);
+  availabilityMonitor.stop();
+  voicePersonas.stop();
 
   // ต้อง destroy voice connection ก่อนปิด gateway ไม่เช่นนั้นสมาชิกบอทอาจค้างในห้อง
   for (const receiver of voiceReceivers.values()) receiver.close();
@@ -147,6 +166,10 @@ client.on(Events.MessageCreate, async message => {
   if (route === MessageRoute.IGNORE) return;
   try {
     if (route === MessageRoute.SPEAK_FOR_ME) {
+      if (!availability.isAvailable('tts')) {
+        await message.reply({ content: '🔇 TTS Service is currently stopped.', allowedMentions: { repliedUser: false } });
+        return;
+      }
       const player = playerFor(message.guild);
       const spoken = await messenger.relay({
         source: 'speak_for_me', guildId: message.guild.id, channelId: message.channel.id,
@@ -154,7 +177,9 @@ client.on(Events.MessageCreate, async message => {
         content: message.content, timestamp: message.createdAt.toISOString(),
       });
       requestCount += 1;
-      player.enqueue({ text: spoken, voice: player.selectedVoice, channel: message.channel });
+      if (!player.enqueue({ text: spoken, channel: message.channel })) {
+        await message.reply({ content: '🔇 TTS Service is currently stopped.', allowedMentions: { repliedUser: false } });
+      }
       return;
     }
     const response = await interactions.handle({
@@ -168,7 +193,7 @@ client.on(Events.MessageCreate, async message => {
       const player = playerFor(message.guild);
       if (player.isConnected()) {
         console.log('[TEXT] forwarding JAMPA response to TTS playback queue');
-        player.enqueue({ text: response, voice: player.selectedVoice, channel: message.channel });
+        player.enqueue({ text: response, channel: message.channel });
       } else {
         await message.reply({
           content: 'จำปาตอบได้แล้ว แต่ยังไม่ได้อยู่ในห้องเสียง ใช้ `/join` ในห้องเสียงก่อนนะ',
@@ -209,7 +234,7 @@ client.on(Events.InteractionCreate, async interaction => {
       await player.join(channel);
       voiceReceivers.get(interaction.guild.id)?.close();
       voiceReceivers.set(interaction.guild.id, new VoiceReceiver({
-        client, player, stt, interactions,
+        client, player, stt, interactions, availability,
         maxSeconds: config.voiceMaxSeconds, silenceMs: config.voiceSilenceMs,
       }));
       await interaction.editReply(`เข้าห้อง ${channel.name} แล้ว`);
@@ -219,19 +244,26 @@ client.on(Events.InteractionCreate, async interaction => {
       player.leave();
       await interaction.reply({ content: 'ออกจากห้องและล้างคิวแล้ว', ephemeral: true });
     } else if (interaction.commandName === 'voice') {
-      const name = interaction.options.getString('name', true);
-      if (!(await tts.voices()).some(v => v.name === name))
+      const name = interaction.options.getString('name');
+      const catalog = await tts.voiceCatalog();
+      if (!name) {
+        const available = catalog.voices.map(voice =>
+          `${voice.name === catalog.selectedVoice ? '✓' : '•'} ${voice.name}`
+        ).join('\n');
+        return void await interaction.reply({
+          content: `**เสียงใน Voice Lab**\n${available || 'ยังไม่มีเสียง'}\n\nเสียงที่ใช้อยู่: **${catalog.selectedVoice}**`,
+          ephemeral: true,
+        });
+      }
+      if (!catalog.voices.some(voice => voice.name === name))
         return void await interaction.reply({ content: `ไม่พบเสียง ${name}`, ephemeral: true });
-      player.selectedVoice = name;
-      await interaction.reply({ content: `เปลี่ยนเป็นเสียง ${name} แล้ว`, ephemeral: true });
-    } else if (interaction.commandName === 'addvoice') {
-      await interaction.deferReply({ ephemeral: true });
-      const voice = await tts.addVoice(interaction.options.getString('name', true), interaction.options.getAttachment('file', true), interaction.options.getString('transcript') || '');
-      await interaction.editReply(`เพิ่มเสียง ${voice.name} สำเร็จ`);
+      await tts.selectVoice(name);
+      await voicePersonas.refresh();
+      await interaction.reply({ content: `เปลี่ยนเสียงที่ใช้ร่วมกับ Voice Lab เป็น ${name} แล้ว`, ephemeral: true });
     } else if (interaction.commandName === 'tts-status') {
       const health = await tts.health();
       const status = player.status();
-      await interaction.reply({ content: `โมเดล: ${health.status} (${health.device})\nเสียง: ${status.voice}\nรอคิว: ${status.queued}\nกำลังพูด: ${status.speaking || '-'}`, ephemeral: true });
+      await interaction.reply({ content: `โมเดล: ${health.status} (${health.device})\nเสียง: ${health.selectedVoice}\nรอคิว: ${status.queued}\nกำลังพูด: ${status.speaking || '-'}`, ephemeral: true });
     } else if (interaction.commandName === 'help') {
       const guildConfig = guildConfigs.get(interaction.guildId);
       await interaction.reply({
@@ -240,8 +272,8 @@ client.on(Events.InteractionCreate, async interaction => {
           '**คำสั่ง JamPa-TTS**',
           '`/join` — เข้าห้องเสียงที่คุณอยู่',
           '`/leave` — ออกจากห้องเสียงและล้างคิว',
-          '`/voice name:<ชื่อ>` — เลือกเสียงสำหรับ server นี้',
-          '`/addvoice name:<ชื่อ> file:<ไฟล์> transcript:<ข้อความ>` — เพิ่มเสียงต้นแบบ',
+          '`/voice` — ดูเสียงทั้งหมดจาก Voice Lab',
+          '`/voice name:<ชื่อ>` — เลือกเสียงที่ใช้ร่วมกับ Voice Lab',
           '`/tts-status` — ดูสถานะโมเดลและคิวเสียง',
           '`/help` — แสดงรายการนี้',
           '',
@@ -276,5 +308,7 @@ client.on(Events.InteractionCreate, async interaction => {
 healthServer.listen(config.healthPort, config.healthHost, () => {
   console.log(`[discord-gateway] health listening on http://${config.healthHost}:${config.healthPort}`);
 });
+availabilityMonitor.start();
+voicePersonas.start();
 await registerCommands();
 await client.login(config.token);

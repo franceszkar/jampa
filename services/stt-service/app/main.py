@@ -12,14 +12,21 @@ from .provider import FasterWhisperProvider
 
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 provider = FasterWhisperProvider(
-    os.getenv("STT_MODEL", "small"), os.getenv("STT_DEVICE", "cuda"),
+    os.getenv("STT_MODEL", "large-v3"), os.getenv("STT_DEVICE", "cuda"),
     os.getenv("STT_COMPUTE_TYPE", "float16"),
+    os.getenv("STT_LANGUAGE", "th"), int(os.getenv("STT_BEAM_SIZE", "5")),
 )
 started_at, request_count = time.monotonic(), 0
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    print(
+        f"[STT] model={provider.model_name} device={provider.device} "
+        f"compute_type={provider.compute_type} language={provider.language} "
+        f"beam_size={provider.beam_size}",
+        flush=True,
+    )
     task = asyncio.create_task(provider.load())
     yield
     if not task.done(): task.cancel()
@@ -34,6 +41,7 @@ async def health():
     body = {"service": "stt-service", "status": status, "version": app.version,
             "uptimeSeconds": int(time.monotonic() - started_at), "provider": "faster-whisper",
             "model": provider.model_name, "modelLoaded": provider.ready,
+            "device": provider.device, "computeType": provider.compute_type,
             "requestCount": request_count, "error": provider.error}
     return JSONResponse(body, status_code=200 if provider.ready else 503)
 

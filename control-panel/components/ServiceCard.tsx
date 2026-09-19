@@ -6,8 +6,10 @@ import type { ModelCatalog, ServiceStatus } from '@/lib/types';
 const labels: Record<string, string> = { 'discord-gateway': 'Discord Bot', 'agent-service': 'LLM Service', 'tts-service': 'TTS Service', 'stt-service': 'STT Service' };
 export function ServiceCard({ name }: { name: string }) {
   const [status, setStatus] = useState<ServiceStatus | null>(null);
-  const [error, setError] = useState(''); const [busy, setBusy] = useState('');
-  const [logs, setLogs] = useState<string[] | null>(null); const [models, setModels] = useState<ModelCatalog | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [logs, setLogs] = useState<string[] | null>(null);
+  const [models, setModels] = useState<ModelCatalog | null>(null);
   const active = useRef(false);
   async function refresh() {
     try { const value = await managerApi.status(name); if (active.current) { setStatus(value); setError(''); } }

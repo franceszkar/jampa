@@ -3,12 +3,8 @@ import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.j
 export const commands = [
   new SlashCommandBuilder().setName('join').setDescription('เข้าห้องเสียงที่คุณอยู่'),
   new SlashCommandBuilder().setName('leave').setDescription('ออกจากห้องเสียงและล้างคิว'),
-  new SlashCommandBuilder().setName('voice').setDescription('เลือกเสียงสำหรับเซิร์ฟเวอร์นี้')
-    .addStringOption(option => option.setName('name').setDescription('ชื่อเสียง').setRequired(true).setAutocomplete(true)),
-  new SlashCommandBuilder().setName('addvoice').setDescription('เพิ่มเสียงอ้างอิงสำหรับ voice cloning')
-    .addStringOption(option => option.setName('name').setDescription('ชื่อเสียง').setRequired(true))
-    .addAttachmentOption(option => option.setName('file').setDescription('ไฟล์เสียง 3–15 วินาที').setRequired(true))
-    .addStringOption(option => option.setName('transcript').setDescription('คำพูดในไฟล์ (แนะนำให้ใส่เพื่อลดการใช้ VRAM)')),
+  new SlashCommandBuilder().setName('voice').setDescription('เลือกหรือดูเสียงที่มีใน Voice Lab')
+    .addStringOption(option => option.setName('name').setDescription('ชื่อเสียงจาก Voice Lab').setAutocomplete(true)),
   new SlashCommandBuilder().setName('tts-status').setDescription('ดูสถานะโมเดลและคิวเสียง'),
   new SlashCommandBuilder().setName('help').setDescription('แสดงวิธีใช้และคำสั่งทั้งหมด'),
   new SlashCommandBuilder().setName('set').setDescription('ตั้งค่าบอทสำหรับเซิร์ฟเวอร์นี้')

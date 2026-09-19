@@ -8,12 +8,12 @@ import ffmpegPath from 'ffmpeg-static';
 if (ffmpegPath) process.env.FFMPEG_PATH = ffmpegPath;
 
 export class GuildPlayer {
-  constructor(guild, tts) {
+  constructor(guild, tts, availability) {
     this.guild = guild;
     this.tts = tts;
+    this.availability = availability;
     this.queue = [];
     this.current = null;
-    this.selectedVoice = 'default';
     this.player = createAudioPlayer();
     this.player.on('error', (error) => {
       console.error(`[${guild.name}] เล่นเสียงไม่สำเร็จ`, error);
@@ -48,9 +48,13 @@ export class GuildPlayer {
   }
 
   enqueue(item) {
+    if (!this.availability.isAvailable('tts')) return false;
     this.queue.push(item);
     void this.process();
+    return true;
   }
+
+  cancelPending() { this.queue.length = 0; }
 
   isConnected() {
     return this.connection?.state?.status === VoiceConnectionStatus.Ready;
@@ -58,9 +62,13 @@ export class GuildPlayer {
 
   async process() {
     if (this.current || !this.queue.length || !this.connection) return;
+    if (!this.availability.isAvailable('tts')) {
+      this.cancelPending();
+      return;
+    }
     this.current = this.queue.shift();
     try {
-      const audio = await this.tts.synthesize(this.current.text, this.current.voice);
+      const audio = await this.tts.synthesize(this.current.text);
       this.player.play(createAudioResource(Readable.from(audio)));
     } catch (error) {
       console.error(`[${this.guild.name}] สร้างเสียงไม่สำเร็จ`, error);
@@ -83,6 +91,6 @@ export class GuildPlayer {
   }
 
   status() {
-    return { queued: this.queue.length, speaking: this.current?.text || null, voice: this.selectedVoice };
+    return { queued: this.queue.length, speaking: this.current?.text || null };
   }
 }

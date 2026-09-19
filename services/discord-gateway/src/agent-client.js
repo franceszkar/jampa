@@ -1,10 +1,19 @@
 import { readFileSync } from 'node:fs';
 
-const personality = readFileSync(new URL('../prompts/personality.txt', import.meta.url), 'utf8').trim();
+export const defaultPersonality = readFileSync(new URL('../prompts/personality.txt', import.meta.url), 'utf8').trim();
+export const preloadPersona = readFileSync(new URL('../prompts/preload.persona.txt', import.meta.url), 'utf8').trim();
 const messengerPrompt = readFileSync(new URL('../prompts/messenger.txt', import.meta.url), 'utf8').trim();
 
 export class AgentClient {
-  constructor(baseUrl) { this.baseUrl = baseUrl; }
+  constructor(baseUrl, personaProvider = () => defaultPersonality) {
+    this.baseUrl = baseUrl;
+    this.personaProvider = personaProvider;
+  }
+
+  systemPrompt() {
+    const voicePersona = this.personaProvider()?.trim() || defaultPersonality;
+    return `${preloadPersona}\n\n${voicePersona}`;
+  }
 
   async request(messages, metadata, maxTokens = 160) {
     const response = await fetch(`${this.baseUrl}/v1/chat`, {
@@ -22,12 +31,15 @@ export class AgentClient {
         content = [parsed.message, parsed.text, parsed.content, parsed.response].find(value => typeof value === 'string')?.trim() || content;
       } catch { /* A plain spoken response may legitimately contain braces. */ }
     }
+    // JAMPA is a female persona. Small local models can occasionally ignore
+    // that instruction, so keep the spoken output consistent at the boundary.
+    content = content.replaceAll('ครับ', 'ค่ะ');
     return content.length <= 300 ? content : `${content.slice(0, 297).trimEnd()}...`;
   }
 
   async chat(interaction, message) {
     return this.request([
-      { role: 'system', content: personality },
+      { role: 'system', content: this.systemPrompt() },
       { role: 'user', content: message },
     ], {
       consumer: interaction.source === 'voice' ? 'voice_chat' : 'discord',

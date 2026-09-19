@@ -24,6 +24,9 @@ class Settings:
     default_voice: str = os.getenv("DEFAULT_VOICE", "default")
     default_ref_audio: str = os.getenv("DEFAULT_REF_AUDIO", "")
     default_ref_text: str = os.getenv("DEFAULT_REF_TEXT", "")
+    default_persona_file: Path = _path(
+        "DEFAULT_PERSONA_FILE", "../discord-gateway/prompts/personality.txt"
+    )
     checkpoint: str = os.getenv(
         "MODEL_CHECKPOINT",
         "hf://biodatlab/ThonburianTTS/megaF5/mega_f5_last.safetensors",

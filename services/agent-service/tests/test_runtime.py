@@ -21,6 +21,12 @@ class FakeProvider:
         finally:
             self.active -= 1
 
+    async def chat_stream(self, messages, temperature, max_tokens, on_chunk):
+        content, usage = await self.chat(messages, temperature, max_tokens)
+        for chunk in (content[:2], content[2:]):
+            if chunk: await on_chunk(chunk)
+        return content, usage
+
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -48,6 +54,27 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(succeeded["content"], "after")
         self.assertEqual([item["status"] for item in self.runtime.history], ["COMPLETED", "FAILED"])
         self.assertIsNone(self.runtime.current)
+
+    async def test_stream_uses_same_serial_queue_and_reports_metrics(self):
+        events = [event async for event in self.runtime.stream(
+            messages=[{"role": "user", "content": "hello"}], temperature=0.5,
+            max_tokens=10, metadata={"consumer": "panel"},
+        )]
+        self.assertEqual("".join(item["content"] for item in events if item["type"] == "chunk"), "hello")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertIsNotNone(events[-1]["ttftMs"])
+        self.assertEqual(events[-1]["usage"]["total_tokens"], 2)
+
+    async def test_stream_and_regular_requests_share_one_model_slot(self):
+        async def collect_stream():
+            return [event async for event in self.runtime.stream(
+                messages=[{"role": "user", "content": "web"}], temperature=0.5,
+                max_tokens=10, metadata={"consumer": "panel"},
+            )]
+        streamed, regular = await asyncio.gather(collect_stream(), self.submit("discord"))
+        self.assertEqual(streamed[-1]["content"], "web")
+        self.assertEqual(regular["content"], "discord")
+        self.assertEqual(self.provider.max_active, 1)
 
 
 if __name__ == "__main__":

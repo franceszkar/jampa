@@ -20,7 +20,8 @@ engine = create_engine(settings)
 started_at = time.monotonic()
 metrics = {"requestCount": 0, "failedRequests": 0, "totalInferenceSeconds": 0.0, "lastInferenceSeconds": None}
 voices = VoiceStore(
-    settings.voice_dir, settings.default_voice, settings.default_ref_audio, settings.default_ref_text
+    settings.voice_dir, settings.default_voice, settings.default_ref_audio, settings.default_ref_text,
+    settings.default_persona_file,
 )
 
 
@@ -40,7 +41,7 @@ app = FastAPI(title="JAMPA TTS Service", version="0.1.0", lifespan=lifespan)
 
 class TTSRequest(BaseModel):
     text: str = Field(min_length=1)
-    voice: str = settings.default_voice
+    voice: str | None = None
     speed: float | None = Field(default=None, ge=0.75, le=1.25)
     cfgStrength: float | None = Field(default=None, ge=1.0, le=3.5)
     nfeStep: int | None = Field(default=None, ge=16, le=64)
@@ -55,7 +56,7 @@ async def health():
         "uptimeSeconds": int(time.monotonic() - started_at),
         "model": settings.model, "modelLoaded": engine.ready,
         "requestCount": metrics["requestCount"], "failedRequests": metrics["failedRequests"],
-        "ready": engine.ready, "device": engine.device,
+        "ready": engine.ready, "device": engine.device, "selectedVoice": voices.selected(),
         "speed": settings.speed, "trailing_silence_ms": settings.trailing_silence_ms,
         "cross_fade_duration": settings.cross_fade_duration,
         "nfe_step": settings.nfe_step, "cfg_strength": settings.cfg_strength,
@@ -78,7 +79,51 @@ async def service_metrics():
 
 @app.get("/voices")
 async def list_voices():
-    return {"voices": [voices.public(voice) for voice in voices.list()]}
+    return {"voices": [voices.public(voice) for voice in voices.list()],
+            "selectedVoice": voices.selected()}
+
+
+class VoiceSelection(BaseModel):
+    name: str = Field(min_length=1, max_length=48)
+
+
+class VoicePersona(BaseModel):
+    persona: str = Field(max_length=20_000)
+
+
+@app.put("/voices/selected")
+async def select_voice(payload: VoiceSelection):
+    try:
+        return {"selectedVoice": voices.select(payload.name)}
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"ไม่พบเสียง '{payload.name}'") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/voices/{name}/persona")
+async def update_voice_persona(name: str, payload: VoicePersona):
+    try:
+        voice = voices.update_persona(name, payload.persona)
+        return {**voices.public(voice), "personaFile": str(voices.persona_path(name).resolve())}
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"Voice '{name}' was not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/voices/{name}/persona")
+async def get_voice_persona(name: str):
+    try:
+        return {
+            "name": name,
+            "persona": voices.persona(name),
+            "personaFile": str(voices.persona_path(name).resolve()),
+        }
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"Voice '{name}' was not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/voices", status_code=201)
@@ -111,9 +156,10 @@ async def tts(payload: TTSRequest, background: BackgroundTasks):
     metrics["requestCount"] += 1
     if not engine.ready:
         raise HTTPException(503, f"โมเดลยังไม่พร้อม: {engine.error or 'กำลังโหลด'}")
-    voice = voices.get(payload.voice)
+    voice_name = payload.voice or voices.selected()
+    voice = voices.get(voice_name)
     if not voice:
-        raise HTTPException(404, f"ไม่พบเสียง '{payload.voice}' กรุณาเพิ่มเสียงด้วย POST /voices")
+        raise HTTPException(404, f"ไม่พบเสียง '{voice_name}' กรุณาเพิ่มเสียงด้วย POST /voices")
     try:
         text = normalize_text(payload.text, settings.max_text_length)
     except ValueError as exc:
