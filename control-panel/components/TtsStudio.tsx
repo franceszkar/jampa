@@ -351,6 +351,7 @@ export function TtsStudio() {
             : await response.text(),
         );
       const body = await response.json();
+
       setPersonaDraft(body.persona || "");
       setPersonaFile(body.personaFile || `${item.name}.persona.txt`);
       setPersonaStatus(

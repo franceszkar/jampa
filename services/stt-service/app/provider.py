@@ -41,6 +41,13 @@ class FasterWhisperProvider:
                     text, info = await asyncio.to_thread(
                         self._transcribe_file, temporary.name
                     )
+                print(
+                    f"[stt-service] Transcribed "
+                    f"language={info.language} "
+                    f"duration={info.duration:.2f}s "
+                    f"text={text}",
+                    flush=True,
+                )
             return {"text": text, "language": info.language, "duration": info.duration}
         finally:
             temporary.close()
